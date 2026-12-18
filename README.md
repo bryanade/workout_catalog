@@ -6,7 +6,7 @@ It is a plain installable web app (PWA) with no build step.
 - **Catalog**: programs → workout days → exercises, with supersets/circuits, rep ranges, tempo, RPE, drop sets, cardio, substitutes, notes and tags.
 - **Tracker**: log sets as you go. Each exercise shows what you did the last time in *that same slot* of that workout, so the same lift in two programs keeps separate histories.
 - **Offline**: everything is stored on the device (IndexedDB) and the app shell is cached by a service worker.
-- **Private data**: programs and logs never live in this repository. They stay on the device (and later, in the owner's own Google Sheet).
+- **Private data**: programs and logs never live in this repository. They stay on the device and, once sync is set up, in the owner's own Google Sheet (see `docs/google-sheets-setup.md`).
 
 ## Run it
 

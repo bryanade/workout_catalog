@@ -1,9 +1,9 @@
 // Offline support. Bump VERSION on every release so phones pick up the new files together.
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const CACHE = `workout-catalog-${VERSION}`;
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
-  './js/app.js', './js/db.js', './js/model.js', './js/store.js', './js/ui.js', './js/transfer.js', './js/chart.js',
+  './js/app.js', './js/db.js', './js/model.js', './js/store.js', './js/ui.js', './js/transfer.js', './js/chart.js', './js/merge.js', './js/sync.js',
   './js/views/catalog.js', './js/views/program.js', './js/views/editor.js', './js/views/log.js',
   './js/views/history.js', './js/views/exercises.js', './js/views/settings.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',

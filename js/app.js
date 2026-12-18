@@ -1,6 +1,7 @@
 import * as store from './store.js';
 import { persist } from './db.js';
 import { toast } from './ui.js';
+import * as sync from './sync.js';
 import { catalogView } from './views/catalog.js';
 import { programView } from './views/program.js';
 import { editorView } from './views/editor.js';
@@ -41,6 +42,12 @@ async function start() {
   window.addEventListener('hashchange', render);
   await render();
   persist();
+  // Background sync: after changes, when the connection returns, and when the app comes back to the front.
+  store.onChange(() => sync.scheduleAuto());
+  window.addEventListener('online', () => sync.scheduleAuto(1000));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) sync.scheduleAuto(1000); });
+  sync.onStatus(() => document.querySelector('nav.tabs a[data-tab="settings"]')?.classList.toggle('attn', sync.status.needsSignIn));
+  sync.scheduleAuto(1500);
   if ('serviceWorker' in navigator) {
     try {
       const hadController = !!navigator.serviceWorker.controller;

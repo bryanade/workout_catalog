@@ -6,3 +6,4 @@
 - Units are pounds. Empty or skipped sets are stored as `skipped`, never as zeros.
 - History is per slot (program + workout + slot + actual exercise). Slot ids must survive program edits.
 - Run `npm test` before pushing.
+- Sync (`js/sync.js`, pure helpers in `js/merge.js`): last-write-wins per row by `updatedAt`, deletions are tombstones. Sync state lives in localStorage and must never be written to the synced stores.

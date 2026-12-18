@@ -150,3 +150,38 @@ test('program summary compares first and last session per slot', () => {
   assert.equal(sum.lifts.length, 1);
   assert.equal(sum.lifts[0].delta, 10);
 });
+
+import * as mg from '../js/merge.js';
+
+test('merge keeps the newer row on each side', () => {
+  const local = [{ id: 'a', updatedAt: 5, v: 'local' }, { id: 'b', updatedAt: 1, v: 'local' }, { id: 'c', updatedAt: 3, v: 'local-only' }, { id: 'e', updatedAt: 2, v: 'same' }];
+  const remote = [{ id: 'a', updatedAt: 2, v: 'remote' }, { id: 'b', updatedAt: 9, v: 'remote', deleted: true }, { id: 'd', updatedAt: 4, v: 'remote-only' }, { id: 'e', updatedAt: 2, v: 'same' }];
+  const m = mg.mergeRows(local, remote);
+  const byId = Object.fromEntries(m.merged.map(r => [r.id, r.v]));
+  assert.deepEqual(byId, { a: 'local', b: 'remote', c: 'local-only', d: 'remote-only', e: 'same' });
+  assert.deepEqual(m.toLocal.map(r => r.id).sort(), ['b', 'd']);
+  assert.equal(m.remoteChanged, true);
+  assert.equal(mg.mergeRows(remote, remote).remoteChanged, false);
+  assert.equal(mg.mergeRows(remote, remote).toLocal.length, 0);
+});
+
+test('rows survive the trip through sheet cells, even long ones', () => {
+  const row = { id: 'x', updatedAt: 7, deleted: false, notes: 'é="quote" '.repeat(12000) };
+  const cells = mg.rowToCells(row);
+  assert.ok(cells.length > 4 && cells.every(c => String(c).length <= 40000));
+  assert.deepEqual(mg.cellsToRow(cells.map(String)), row);
+  assert.equal(mg.cellsToRow(['x', '1', '0', '{broken']), null);
+  assert.equal(mg.cellsToRow([]), null);
+});
+
+test('readable log lists sets and marks skips without zeros', () => {
+  const rows = mg.logTable([{ id: 's', date: '2026-12-01', status: 'partial', programName: 'P', workoutName: 'W', gymId: 'g', notes: '', entries: [
+    { exerciseId: 'bench', sets: [{ weight: 185, reps: 5, drops: [] }, { weight: '', reps: '', skipped: true }], notes: '' },
+    { exerciseId: 'run', skipped: true, skipReason: 'Time', sets: [] }] }],
+    x => x, x => (x === 'run' ? 'cardio' : 'weight'), () => 'Home');
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows[1].slice(5, 11), ['bench', '', 1, '185 × 5', 185, 5]);
+  assert.equal(rows[2][8], 'skipped');
+  assert.equal(rows[2][9], '');
+  assert.equal(rows[3][8], 'skipped: Time');
+});
