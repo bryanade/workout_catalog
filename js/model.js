@@ -187,3 +187,134 @@ export function programSearchText(p, exName) {
   }
   return norm(bits.filter(Boolean).join(' '));
 }
+
+/* ---------- progress ---------- */
+
+// "20:00" -> 1200, "1:05:30" -> 3930, "45s" -> 45, "20 min" -> 1200, "1.5 h" -> 5400, bare "20" -> 20 * bareUnit
+export function parseSeconds(str, bareUnit = 60) {
+  const s = String(str ?? '').trim().toLowerCase();
+  if (!s) return null;
+  if (/^\d+(:\d{1,2}){1,2}$/.test(s)) return s.split(':').reduce((t, p) => t * 60 + Number(p), 0);
+  const m = s.match(/(\d+(?:\.\d+)?)\s*([a-z]*)/);
+  if (!m) return null;
+  const n = Number(m[1]), u = m[2];
+  if (u.startsWith('h')) return n * 3600;
+  if (u.startsWith('m')) return n * 60;
+  if (u.startsWith('s')) return n;
+  return n * bareUnit;
+}
+
+export function parseNumber(str) {
+  const m = String(str ?? '').match(/-?\d+(?:\.\d+)?/);
+  return m ? Number(m[0]) : null;
+}
+
+// Load of a bodyweight set relative to bodyweight: assistance is negative, added weight positive.
+export function bwLoad(set) {
+  const amt = Number(set.amount) || 0;
+  return set.mode === 'assist' ? -amt : set.mode === 'added' ? amt : 0;
+}
+
+/**
+ * The best set of one logged entry, as numbers for charts:
+ * weight/bodyweight -> { load, reps }, timed -> { seconds }, cardio -> { distance, minutes }.
+ * Drops count as their own (lighter) sets, so the top set is still the heaviest one.
+ */
+export function entryTop(entry, kind) {
+  if (!entry || entry.skipped) return null;
+  const sets = (entry.sets || []).filter(s => setHasData(s, kind));
+  if (!sets.length) return null;
+  if (kind === 'cardio') {
+    const distance = sets.reduce((t, s) => t + (parseNumber(s.distance) || 0), 0);
+    const secs = sets.reduce((t, s) => t + (parseSeconds(s.duration) || 0), 0);
+    return { distance: distance || null, minutes: secs ? Math.round(secs / 6) / 10 : null };
+  }
+  if (kind === 'timed') return { seconds: Math.max(...sets.map(s => parseSeconds(s.duration, 1) || 0)) };
+  let best = null;
+  for (const s of sets) {
+    const c = { load: kind === 'bodyweight' ? bwLoad(s) : Number(s.weight) || 0, reps: Number(s.reps) || 0 };
+    if (!best || c.load > best.load || (c.load === best.load && c.reps > best.reps)) best = c;
+  }
+  return best;
+}
+
+// Which number to chart for an exercise, given all its tops.
+export function chartMetric(kind, tops) {
+  if (kind === 'cardio') return tops.some(t => t.distance) ? { key: 'distance', label: 'Distance' } : { key: 'minutes', label: 'Minutes' };
+  if (kind === 'timed') return { key: 'seconds', label: 'Longest hold (seconds)' };
+  if (kind === 'bodyweight') return tops.some(t => t.load) ? { key: 'load', label: 'Top set, lb vs bodyweight' } : { key: 'reps', label: 'Most reps in a set' };
+  return { key: 'load', label: 'Top set (lb)' };
+}
+
+// One point per finished session, oldest first. gymId (optional) limits to one gym.
+export function exerciseSeries(sessions, exerciseId, kind, gymId = null) {
+  const pts = [];
+  for (const s of sessions) {
+    if (s.deleted || s.status === 'active' || (gymId && s.gymId !== gymId)) continue;
+    for (const e of s.entries || []) {
+      if (e.exerciseId !== exerciseId) continue;
+      const top = entryTop(e, kind);
+      if (top) pts.push({ date: s.date, sessionId: s.id, gymId: s.gymId || null, createdAt: s.createdAt || 0, top,
+        workout: [s.programName, s.workoutName].filter(Boolean).join(' · ') || 'One-off workouts' });
+    }
+  }
+  return pts.sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
+}
+
+export function formatTop(top, kind) {
+  if (!top) return '';
+  if (kind === 'cardio') return [top.distance && `${fmtNum(top.distance)}`, top.minutes && `${fmtNum(top.minutes)} min`].filter(Boolean).join(' in ');
+  if (kind === 'timed') return `${fmtNum(top.seconds)}s`;
+  if (kind === 'bodyweight') return `${top.load > 0 ? `+${fmtNum(top.load)} lb` : top.load < 0 ? `${fmtNum(top.load)} lb assist` : 'BW'} × ${top.reps}`;
+  return `${fmtNum(top.load)} × ${top.reps}`;
+}
+
+// Monday of the week containing a local YYYY-MM-DD date.
+export function weekStart(ymd) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() - ((dt.getDay() + 6) % 7));
+  return today(dt);
+}
+
+// Sessions per week for the last `weeks` weeks, oldest first.
+export function weeklyCounts(sessions, weeks = 12, now = new Date()) {
+  const out = [];
+  const start = weekStart(today(now));
+  const [y, m, d] = start.split('-').map(Number);
+  for (let i = weeks - 1; i >= 0; i--) out.push({ week: today(new Date(y, m - 1, d - 7 * i)), done: 0, skipped: 0 });
+  const byWeek = new Map(out.map(w => [w.week, w]));
+  for (const s of sessions) {
+    if (s.deleted || s.status === 'active' || !s.date) continue;
+    const w = byWeek.get(weekStart(s.date));
+    if (w) s.status === 'skipped' ? w.skipped++ : w.done++;
+  }
+  return out;
+}
+
+/**
+ * What happened when a program was run: dates, session counts, and how each slot's
+ * top set changed from its first logged session to its last.
+ */
+export function programSummary(sessions, program, kindOf) {
+  const mine = sessions.filter(s => !s.deleted && s.status !== 'active' && s.programId === program.id)
+    .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.createdAt || 0) - (b.createdAt || 0));
+  const count = st => mine.filter(s => s.status === st).length;
+  const logged = mine.filter(s => s.status !== 'skipped');
+  const lifts = [];
+  for (const w of program.workouts || []) for (const slot of w.slots || []) {
+    const kind = kindOf(slot.exerciseId);
+    const tops = [];
+    for (const s of logged) {
+      if (s.workoutId !== w.id) continue;
+      const e = (s.entries || []).find(x => x.slotId === slot.id && x.exerciseId === slot.exerciseId);
+      const top = entryTop(e, kind);
+      if (top) tops.push(top);
+    }
+    if (tops.length < 2) continue;
+    const metric = chartMetric(kind, tops);
+    const from = tops[0], to = tops[tops.length - 1];
+    lifts.push({ slotId: slot.id, exerciseId: slot.exerciseId, workoutName: w.name, kind, metric: metric.key, from, to, delta: (to[metric.key] || 0) - (from[metric.key] || 0), sessions: tops.length });
+  }
+  return { first: logged[0]?.date || null, last: logged[logged.length - 1]?.date || null, done: count('done'), partial: count('partial'), skipped: count('skipped'), lifts };
+}

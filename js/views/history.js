@@ -1,6 +1,7 @@
 import * as store from '../store.js';
 import { esc, statusLabel } from '../ui.js';
-import { fmtDate } from '../model.js';
+import { fmtDate, weeklyCounts } from '../model.js';
+import { weekBars } from '../chart.js';
 
 export function historyView(root) {
   const sessions = store.sessionsSorted();
@@ -13,6 +14,11 @@ export function historyView(root) {
   root.innerHTML = `
     <header class="top"><h1>History</h1><button class="btn" id="free">One-off workout</button></header>
     ${sessions.length ? '' : `<div class="empty"><h2>No workouts logged yet</h2><p>Open a program in the Catalog and tap Start workout, or log a one-off workout here.</p></div>`}
+    ${sessions.length ? (() => {
+      const weeks = weeklyCounts(sessions);
+      const total = weeks.reduce((t, w) => t + w.done, 0);
+      return `<section class="card"><div class="row"><h2>Last 12 weeks</h2><span class="muted">${total} workout${total === 1 ? '' : 's'} · ${(total / 12).toFixed(1)} a week</span></div>${weekBars(weeks)}</section>`;
+    })() : ''}
     ${[...months].map(([key, list]) => `
       <h2 class="month">${esc(fmtDate(`${key}-01`, { month: 'long', year: 'numeric' }))}</h2>
       <div class="list">${list.map(s => {

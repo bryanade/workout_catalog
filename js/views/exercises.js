@@ -1,6 +1,7 @@
 import * as store from '../store.js';
 import { esc, toast, ask, chips } from '../ui.js';
-import { norm, KINDS, BODY_PARTS, EQUIPMENT, formatEntry, fmtDate } from '../model.js';
+import { norm, KINDS, BODY_PARTS, EQUIPMENT, formatEntry, fmtDate, exerciseSeries, chartMetric, formatTop } from '../model.js';
+import { lineChart } from '../chart.js';
 
 const listState = { q: '' };
 
@@ -25,7 +26,7 @@ export function exercisesView(root) {
   draw();
 }
 
-const pageState = { group: 'workout' };
+const pageState = { group: 'workout', gym: {}, workout: {} };
 
 export function exerciseView(root, id) {
   function rowsFor(ex) {
@@ -63,6 +64,37 @@ export function exerciseView(root, id) {
       }
       history = [...groups].map(([key, list]) => `<section class="card"><h3>${esc(key)}</h3>${list.map(r => line(r, false)).join('')}</section>`).join('');
     }
+    // Progress: machine and cable lifts are charted one gym at a time, since stacks differ.
+    const all = exerciseSeries(store.cache.sessions, ex.id, ex.kind);
+    const gymIds = ex.machine ? [...new Set(all.map(p => p.gymId).filter(Boolean))] : [];
+    let gym = null;
+    if (gymIds.length > 1) {
+      gym = gymIds.includes(pageState.gym[ex.id]) ? pageState.gym[ex.id]
+        : gymIds.includes(store.cache.settings.defaultGymId) ? store.cache.settings.defaultGymId : gymIds[0];
+    }
+    const inGym = gym ? all.filter(p => p.gymId === gym) : all;
+    // The same lift in two workouts (say 5s and 12s) is charted one workout at a time, newest workout first.
+    const workouts = [...new Set([...inGym].reverse().map(p => p.workout))];
+    const picked = pageState.workout[ex.id];
+    const workout = workouts.length < 2 ? null : picked === '*' ? '*' : workouts.includes(picked) ? picked : workouts[0];
+    const series = workout && workout !== '*' ? inGym.filter(p => p.workout === workout) : inGym;
+    const metric = chartMetric(ex.kind, series.map(p => p.top));
+    let progress = '';
+    if (series.length) {
+      const best = series.reduce((a, b) => ((b.top[metric.key] || 0) > (a.top[metric.key] || 0)
+        || ((b.top[metric.key] || 0) === (a.top[metric.key] || 0) && (b.top.reps || 0) > (a.top.reps || 0)) ? b : a));
+      const latest = series[series.length - 1];
+      progress = `<section class="card"><div class="row"><h2>Progress</h2>
+          ${gymIds.length > 1 ? `<select id="ex-gym" aria-label="Gym" style="width:auto">${gymIds.map(g => `<option value="${g}" ${g === gym ? 'selected' : ''}>${esc(store.gymName(g) || 'Unknown gym')}</option>`).join('')}</select>` : ''}</div>
+        ${workout ? `<select id="ex-workout" aria-label="Workout to chart">${workouts.map(w => `<option value="${esc(w)}" ${w === workout ? 'selected' : ''}>${esc(w)}</option>`).join('')}<option value="*" ${workout === '*' ? 'selected' : ''}>All workouts together</option></select>` : ''}
+        <div class="stats">
+          <div class="stat"><b>${esc(formatTop(best.top, ex.kind))}</b><span>Best, ${esc(fmtDate(best.date, { month: 'short', day: 'numeric', year: '2-digit' }))}</span></div>
+          <div class="stat"><b>${esc(formatTop(latest.top, ex.kind))}</b><span>Latest, ${esc(fmtDate(latest.date, { month: 'short', day: 'numeric' }))}</span></div>
+          <div class="stat"><b>${series.length}</b><span>Session${series.length === 1 ? '' : 's'}</span></div>
+        </div>
+        ${lineChart(series.map(p => ({ date: p.date, value: p.top[metric.key] || 0 })), metric.label)}
+      </section>`;
+    }
     root.innerHTML = `
       <header class="top"><a class="back" href="#/exercises">Exercises</a><button class="btn" data-act="rename">Rename</button></header>
       <h1>${esc(ex.name)}</h1>
@@ -73,6 +105,7 @@ export function exerciseView(root, id) {
         <div class="muted">Body part</div><div class="chips">${chips(BODY_PARTS, ex.bodyParts || [], 'data-bp')}</div>
         <div class="muted">Equipment</div><div class="chips">${chips(EQUIPMENT, ex.equipment || [], 'data-eq')}</div>
       </details>
+      ${progress}
       <div class="row"><h2 class="grow">History</h2>
         <div class="seg" role="group" aria-label="Group history">
           <button data-group="workout" aria-pressed="${pageState.group === 'workout'}">By workout</button>
@@ -105,8 +138,10 @@ export function exerciseView(root, id) {
   });
   root.addEventListener('change', async e => {
     const ex = store.exercise(id);
-    if (e.target.id === 'ex-kind') { await store.saveExercise({ ...ex, kind: e.target.value }); toast('Updated'); }
-    if (e.target.id === 'ex-machine') { await store.saveExercise({ ...ex, machine: e.target.checked }); toast('Updated'); }
+    if (e.target.id === 'ex-workout') { pageState.workout[ex.id] = e.target.value; draw(); }
+    if (e.target.id === 'ex-gym') { pageState.gym[ex.id] = e.target.value; draw(); }
+    if (e.target.id === 'ex-kind') { await store.saveExercise({ ...ex, kind: e.target.value }); toast('Updated'); draw(); }
+    if (e.target.id === 'ex-machine') { await store.saveExercise({ ...ex, machine: e.target.checked }); toast('Updated'); draw(); }
   });
   draw();
 }

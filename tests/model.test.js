@@ -92,3 +92,61 @@ test('session status', () => {
 test('today is a local date', () => {
   assert.equal(m.today(new Date(2026, 0, 5, 23, 59)), '2026-01-05');
 });
+
+test('parses durations and numbers', () => {
+  assert.equal(m.parseSeconds('20:00'), 1200);
+  assert.equal(m.parseSeconds('1:05:30'), 3930);
+  assert.equal(m.parseSeconds('45s', 1), 45);
+  assert.equal(m.parseSeconds('20 min'), 1200);
+  assert.equal(m.parseSeconds('20'), 1200);
+  assert.equal(m.parseSeconds('60', 1), 60);
+  assert.equal(m.parseSeconds(''), null);
+  assert.equal(m.parseNumber('2.5 mi'), 2.5);
+});
+
+test('top set per entry', () => {
+  assert.deepEqual(m.entryTop({ sets: [set(135, 12), set(185, 5), set(185, 4), { ...set('', ''), skipped: true }] }, 'weight'), { load: 185, reps: 5 });
+  assert.deepEqual(m.entryTop({ sets: [{ mode: 'assist', amount: 40, reps: 6 }, { mode: 'bw', amount: '', reps: 3 }] }, 'bodyweight'), { load: 0, reps: 3 });
+  assert.deepEqual(m.entryTop({ sets: [{ duration: '20:00', distance: '2.1 mi' }] }, 'cardio'), { distance: 2.1, minutes: 20 });
+  assert.deepEqual(m.entryTop({ sets: [{ duration: '45s' }, { duration: '1:00' }] }, 'timed'), { seconds: 60 });
+  assert.equal(m.entryTop({ skipped: true, sets: [set(100, 5)] }, 'weight'), null);
+  assert.equal(m.formatTop({ load: -40, reps: 6 }, 'bodyweight'), '-40 lb assist × 6');
+});
+
+test('bodyweight charts reps until load is used', () => {
+  assert.equal(m.chartMetric('bodyweight', [{ load: 0, reps: 8 }]).key, 'reps');
+  assert.equal(m.chartMetric('bodyweight', [{ load: 0, reps: 8 }, { load: -20, reps: 8 }]).key, 'load');
+});
+
+test('exercise series is oldest first and can filter by gym', () => {
+  const sessions = [
+    sess('s2', '2026-11-08', { gymId: 'b', entries: [{ exerciseId: 'x', sets: [set(90, 10)] }] }),
+    sess('s1', '2026-11-01', { gymId: 'a', entries: [{ exerciseId: 'x', sets: [set(200, 10)] }] }),
+    sess('s3', '2026-11-09', { gymId: 'a', entries: [{ exerciseId: 'x', skipped: true, sets: [] }] }),
+  ];
+  assert.deepEqual(m.exerciseSeries(sessions, 'x', 'weight').map(p => p.sessionId), ['s1', 's2']);
+  assert.deepEqual(m.exerciseSeries(sessions, 'x', 'weight', 'a').map(p => p.top.load), [200]);
+});
+
+test('weekly counts use Monday weeks', () => {
+  assert.equal(m.weekStart('2026-12-18'), '2026-12-14');
+  assert.equal(m.weekStart('2026-12-20'), '2026-12-14');
+  assert.equal(m.weekStart('2026-12-21'), '2026-12-21');
+  const weeks = m.weeklyCounts([sess('a', '2026-12-14'), sess('b', '2026-12-18'), sess('c', '2026-12-08', { status: 'skipped' }), sess('d', '2026-01-01')], 4, new Date(2026, 11, 18));
+  assert.deepEqual(weeks.map(w => w.week), ['2026-11-23', '2026-11-30', '2026-12-07', '2026-12-14']);
+  assert.deepEqual(weeks.map(w => [w.done, w.skipped]), [[0, 0], [0, 0], [0, 1], [2, 0]]);
+});
+
+test('program summary compares first and last session per slot', () => {
+  const program = { id: 'p1', workouts: [{ id: 'w1', name: 'Day 1', slots: [{ id: 'a', exerciseId: 'bench' }, { id: 'b', exerciseId: 'row' }] }] };
+  const sessions = [
+    sess('s1', '2026-11-01', { entries: [{ slotId: 'a', exerciseId: 'bench', sets: [set(185, 5)] }, { slotId: 'b', exerciseId: 'row', sets: [set(100, 8)] }] }),
+    sess('s2', '2026-11-08', { status: 'skipped' }),
+    sess('s3', '2026-11-15', { status: 'partial', entries: [{ slotId: 'a', exerciseId: 'bench', sets: [set(195, 5)] }, { slotId: 'b', exerciseId: 'cable-row', swapped: true, sets: [set(60, 8)] }] }),
+    sess('s4', '2026-11-20', { programId: 'other', entries: [{ slotId: 'a', exerciseId: 'bench', sets: [set(300, 1)] }] }),
+  ];
+  const sum = m.programSummary(sessions, program, () => 'weight');
+  assert.deepEqual([sum.first, sum.last, sum.done, sum.partial, sum.skipped], ['2026-11-01', '2026-11-15', 1, 1, 1]);
+  assert.equal(sum.lifts.length, 1);
+  assert.equal(sum.lifts[0].delta, 10);
+});

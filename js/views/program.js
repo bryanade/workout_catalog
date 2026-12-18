@@ -1,6 +1,6 @@
 import * as store from '../store.js';
 import { esc, toast, ask, choose, confirmAction } from '../ui.js';
-import { blocksOf, prescription, fmtDate } from '../model.js';
+import { blocksOf, prescription, fmtDate, fmtNum, programSummary, formatTop } from '../model.js';
 
 // The workout after the most recently logged (or skipped) one, so a program picks up where it left off.
 export function nextWorkoutId(p) {
@@ -8,6 +8,28 @@ export function nextWorkoutId(p) {
   const last = store.sessionsSorted().find(s => s.programId === p.id && s.status !== 'active');
   const i = last ? p.workouts.findIndex(w => w.id === last.workoutId) : -1;
   return p.workouts[(i + 1) % p.workouts.length].id;
+}
+
+const UNIT = { load: ' lb', reps: ' reps', seconds: 's', minutes: ' min', distance: '' };
+
+// What happened when this program was run, built from the logs.
+function summaryHtml(p) {
+  const sum = programSummary(store.cache.sessions, p, store.exKind);
+  if (!sum.first) return '';
+  const range = sum.first === sum.last ? fmtDate(sum.first) : `${fmtDate(sum.first, { month: 'short', day: 'numeric', year: 'numeric' })} to ${fmtDate(sum.last)}`;
+  const lifts = [...sum.lifts].sort((a, b) => b.delta - a.delta);
+  return `<details class="card" open><summary>Summary of your runs</summary>
+    <p class="muted">${esc(range)}</p>
+    <div class="stats">
+      <div class="stat"><b>${sum.done}</b><span>Completed</span></div>
+      <div class="stat"><b>${sum.partial}</b><span>Partial</span></div>
+      <div class="stat"><b>${sum.skipped}</b><span>Skipped</span></div>
+    </div>
+    ${lifts.length ? lifts.map(l => `<div class="gain">
+        <span class="t">${esc(store.exName(l.exerciseId))}<small>${esc(l.workoutName || '')} · ${esc(formatTop(l.from, l.kind))} to ${esc(formatTop(l.to, l.kind))}</small></span>
+        <span class="${l.delta > 0 ? 'up' : 'flat'}">${l.delta > 0 ? '+' : ''}${esc(fmtNum(l.delta))}${UNIT[l.metric]}</span></div>`).join('')
+      : '<p class="muted">Lift changes appear once an exercise has been logged in two sessions.</p>'}
+  </details>`;
 }
 
 export function programView(root, id) {
@@ -28,6 +50,7 @@ export function programView(root, id) {
       <p class="muted">${use.count ? `Done ${use.count} session${use.count === 1 ? '' : 's'}${use.skipped ? `, skipped ${use.skipped}` : ''} · last ${fmtDate(use.last)}` : 'No sessions logged yet'}</p>
       ${tags.length ? `<div class="tags">${tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
       ${p.notes ? `<p class="note">${esc(p.notes)}</p>` : ''}
+      ${summaryHtml(p)}
       ${p.workouts.map(w => `
         <section class="card ${w.id === next ? 'next' : ''}">
           <div class="row"><h2>${esc(w.name || 'Workout')}</h2>${w.id === next && use.count + use.skipped ? '<span class="pill accent">Up next</span>' : ''}</div>

@@ -4,7 +4,7 @@ import { buildBackup, restoreBackup, importPrograms, saveFile } from '../transfe
 import { today } from '../model.js';
 import * as db from '../db.js';
 
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';
 
 export function settingsView(root) {
   function draw() {
