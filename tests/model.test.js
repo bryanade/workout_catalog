@@ -185,3 +185,13 @@ test('readable log lists sets and marks skips without zeros', () => {
   assert.equal(rows[2][9], '');
   assert.equal(rows[3][8], 'skipped: Time');
 });
+
+test('spots the same exercise written two ways, and leaves different ones alone', () => {
+  const ex = ['DB Bench Press', 'Dumbbell bench press', 'Incline dumbbell bench press', 'Pull-ups', 'Pullup', 'Barbell Row', 'Barbell Rows', 'Romanian Deadlift', 'RDL', 'Leg curl', 'Leg curls', 'Lat pulldown', 'Lat pull down', 'Hammer curl', 'Hamer curl', 'Squat', 'Split squat', 'Leg press', 'Leg raise']
+    .map((name, i) => ({ id: `e${i}`, name }));
+  const pairs = m.duplicatePairs(ex).map(p => `${p.a.name} = ${p.b.name}`);
+  assert.deepEqual(pairs, [
+    'DB Bench Press = Dumbbell bench press', 'Pull-ups = Pullup', 'Barbell Row = Barbell Rows', 'Romanian Deadlift = RDL',
+    'Leg curl = Leg curls', 'Lat pulldown = Lat pull down', 'Hammer curl = Hamer curl']);
+  assert.equal(m.duplicatePairs(ex, [m.pairKey('e1', 'e0')]).length, 6);
+});

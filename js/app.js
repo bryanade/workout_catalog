@@ -7,13 +7,13 @@ import { programView } from './views/program.js';
 import { editorView } from './views/editor.js';
 import { logView } from './views/log.js';
 import { historyView } from './views/history.js';
-import { exercisesView, exerciseView } from './views/exercises.js';
+import { exercisesView, exerciseView, duplicatesView } from './views/exercises.js';
 import { settingsView } from './views/settings.js';
 
 const routes = {
   catalog: [catalogView, 'catalog'], program: [programView, 'catalog'], edit: [editorView, 'catalog'],
   log: [logView, 'history'], history: [historyView, 'history'],
-  exercises: [exercisesView, 'exercises'], exercise: [exerciseView, 'exercises'],
+  exercises: [exercisesView, 'exercises'], exercise: [exerciseView, 'exercises'], duplicates: [duplicatesView, 'exercises'],
   settings: [settingsView, 'settings'],
 };
 

@@ -5,7 +5,7 @@ import { today } from '../model.js';
 import * as db from '../db.js';
 import * as sync from '../sync.js';
 
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.4.0';
 
 export function settingsView(root) {
   function draw() {

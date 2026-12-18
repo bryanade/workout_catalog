@@ -1,6 +1,6 @@
 import * as store from '../store.js';
-import { esc, toast, ask, chips } from '../ui.js';
-import { norm, KINDS, BODY_PARTS, EQUIPMENT, formatEntry, fmtDate, exerciseSeries, chartMetric, formatTop } from '../model.js';
+import { esc, toast, ask, chips, confirmAction } from '../ui.js';
+import { norm, KINDS, BODY_PARTS, EQUIPMENT, formatEntry, fmtDate, exerciseSeries, chartMetric, formatTop, duplicatePairs, pairKey } from '../model.js';
 import { lineChart } from '../chart.js';
 
 const listState = { q: '' };
@@ -11,7 +11,10 @@ export function exercisesView(root) {
   root.innerHTML = `
     <header class="top"><h1>Exercises</h1></header>
     <div class="tools"><input id="q" type="search" placeholder="Search exercises" value="${esc(listState.q)}" aria-label="Search exercises"></div>
+    <div id="dupes"></div>
     <div id="list" class="list"></div>`;
+  const dupes = duplicatePairs(store.cache.exercises, store.cache.settings.notDuplicates);
+  if (dupes.length) root.querySelector('#dupes').innerHTML = `<a class="banner" href="#/duplicates"><b>${dupes.length} possible duplicate${dupes.length === 1 ? '' : 's'}</b><span>The same exercise may be written two ways</span><span class="go">Review</span></a>`;
   function draw() {
     const q = norm(listState.q);
     const rows = store.cache.exercises
@@ -96,7 +99,7 @@ export function exerciseView(root, id) {
       </section>`;
     }
     root.innerHTML = `
-      <header class="top"><a class="back" href="#/exercises">Exercises</a><button class="btn" data-act="rename">Rename</button></header>
+      <header class="top"><a class="back" href="#/exercises">Exercises</a><button class="btn" data-act="merge">Merge</button><button class="btn" data-act="rename">Rename</button></header>
       <h1>${esc(ex.name)}</h1>
       ${ex.aliases?.length ? `<p class="muted">Also written as: ${esc(ex.aliases.join(', '))}</p>` : ''}
       <details class="card"><summary>Type and tags</summary>
@@ -127,6 +130,17 @@ export function exerciseView(root, id) {
       chip.classList.toggle('on');
       return;
     }
+    if (e.target.closest('[data-act="merge"]')) {
+      const name = await ask(`Merge ${ex.name} into…`, { placeholder: 'Exercise to keep', options: store.cache.exercises.filter(x => x.id !== ex.id).map(x => x.name), okLabel: 'Next',
+        message: 'All history and programs move to the exercise you pick. This cannot be undone.' });
+      if (!name) return;
+      const into = store.findExerciseByName(name);
+      if (!into || into.id === ex.id) return toast('Pick an existing exercise from the list');
+      if (!await confirmAction(`Merge into ${into.name}?`, 'Merge', `"${ex.name}" becomes another name for "${into.name}".`)) return;
+      await store.mergeExercises(ex.id, into.id);
+      toast('Merged');
+      return location.replace(`#/exercise/${into.id}`);
+    }
     if (e.target.closest('[data-act="rename"]')) {
       const name = await ask('Rename exercise', { value: ex.name, okLabel: 'Rename' });
       if (!name || name === ex.name) return;
@@ -142,6 +156,37 @@ export function exerciseView(root, id) {
     if (e.target.id === 'ex-gym') { pageState.gym[ex.id] = e.target.value; draw(); }
     if (e.target.id === 'ex-kind') { await store.saveExercise({ ...ex, kind: e.target.value }); toast('Updated'); draw(); }
     if (e.target.id === 'ex-machine') { await store.saveExercise({ ...ex, machine: e.target.checked }); toast('Updated'); draw(); }
+  });
+  draw();
+}
+
+// Review exercises that look like duplicates. Nothing is merged without a tap.
+export function duplicatesView(root) {
+  function draw() {
+    const pairs = duplicatePairs(store.cache.exercises, store.cache.settings.notDuplicates);
+    const uses = id => store.cache.sessions.reduce((n, s) => n + (s.entries || []).filter(e => e.exerciseId === id).length, 0)
+      + store.cache.programs.reduce((n, p) => n + p.workouts.reduce((k, w) => k + w.slots.filter(sl => sl.exerciseId === id).length, 0), 0);
+    root.innerHTML = `
+      <header class="top"><a class="back" href="#/exercises">Exercises</a></header>
+      <h1>Possible duplicates</h1>
+      <p class="muted">Merging joins the history of both and keeps the other name as an alias, so future imports match. It cannot be undone.</p>
+      ${pairs.length ? pairs.map(({ a, b }) => `<section class="card">
+          <h3>${esc(a.name)}</h3><div class="muted">used ${uses(a.id)} time${uses(a.id) === 1 ? '' : 's'}</div>
+          <h3>${esc(b.name)}</h3><div class="muted">used ${uses(b.id)} time${uses(b.id) === 1 ? '' : 's'}</div>
+          <div class="stack" style="margin-top:10px">
+            <button class="btn" data-keep="${a.id}" data-drop="${b.id}">Merge, keep "${esc(a.name)}"</button>
+            <button class="btn" data-keep="${b.id}" data-drop="${a.id}">Merge, keep "${esc(b.name)}"</button>
+            <button class="btn ghost" data-no="${pairKey(a.id, b.id)}">Not the same exercise</button>
+          </div></section>`).join('')
+        : '<div class="empty"><h2>No duplicates found</h2><p>You can still merge two exercises from either one\'s page.</p></div>'}`;
+  }
+  root.addEventListener('click', async e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.no) await store.rejectDuplicate(b.dataset.no);
+    else if (b.dataset.keep) { await store.mergeExercises(b.dataset.drop, b.dataset.keep); toast('Merged'); }
+    else return;
+    draw();
   });
   draw();
 }

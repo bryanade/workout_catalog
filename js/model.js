@@ -318,3 +318,49 @@ export function programSummary(sessions, program, kindOf) {
   }
   return { first: logged[0]?.date || null, last: logged[logged.length - 1]?.date || null, done: count('done'), partial: count('partial'), skipped: count('skipped'), lifts };
 }
+
+/* ---------- duplicate exercise names ---------- */
+const ABBREV = {
+  db: 'dumbbell', dbs: 'dumbbell', dumbbells: 'dumbbell', bb: 'barbell', kb: 'kettlebell', kettlebells: 'kettlebell',
+  ohp: 'overhead press', rdl: 'romanian deadlift', rdls: 'romanian deadlift', sl: 'single leg', bw: 'bodyweight',
+  ez: 'ez', alt: 'alternating', inc: 'incline', dec: 'decline', ext: 'extension', lat: 'lat', pulldown: 'pull down',
+  pullup: 'pull up', pullups: 'pull up', chinup: 'chin up', chinups: 'chin up', pushup: 'push up', pushups: 'push up',
+  situp: 'sit up', situps: 'sit up', stepup: 'step up', stepups: 'step up', deadlifts: 'deadlift', 'w': 'with',
+};
+const DROP = new Set(['the', 'a', 'with', 'and', 'on', 'of']);
+
+// A canonical key for an exercise name: abbreviations expanded, plurals and filler words removed, words sorted.
+export function exerciseKey(name) {
+  const words = norm(name).split(' ').flatMap(w => (ABBREV[w] || w).split(' '))
+    .map(w => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w))
+    .filter(w => w && !DROP.has(w));
+  return [...new Set(words)].sort().join(' ');
+}
+
+function editDistance(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 3;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+// Pairs of exercises that look like the same movement written two ways. `rejected` holds "idA|idB" keys to skip.
+export function duplicatePairs(exercises, rejected = []) {
+  const no = new Set(rejected);
+  const list = exercises.filter(e => !e.deleted).map(e => ({ e, key: exerciseKey(e.name) }));
+  const pairs = [];
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    const a = list[i], b = list[j];
+    if (no.has(pairKey(a.e.id, b.e.id))) continue;
+    const same = a.key === b.key;
+    const typo = !same && a.key.length >= 8 && editDistance(a.key, b.key) <= 1;
+    if (same || typo) pairs.push({ a: a.e, b: b.e, reason: same ? 'same words' : 'one letter apart' });
+  }
+  return pairs;
+}
+
+export const pairKey = (x, y) => [x, y].sort().join('|');

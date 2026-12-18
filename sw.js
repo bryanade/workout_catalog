@@ -1,5 +1,5 @@
 // Offline support. Bump VERSION on every release so phones pick up the new files together.
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const CACHE = `workout-catalog-${VERSION}`;
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/app.css',

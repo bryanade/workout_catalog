@@ -161,3 +161,44 @@ export function programUsage(programId) {
   const last = done.map(s => s.date).sort().pop() || null;
   return { count: done.length, skipped: list.length - done.length, last };
 }
+
+/* ---------- merging duplicate exercises ---------- */
+// Fold `fromId` into `intoId`: history and programs move over, and the old name is kept as an alias
+// so future imports written that way land on the same exercise.
+export async function mergeExercises(fromId, intoId) {
+  const from = exercise(fromId), into = exercise(intoId);
+  if (!from || !into || fromId === intoId) return;
+  const swap = x => (x === fromId ? intoId : x);
+  for (const p of [...cache.programs]) {
+    let touched = false;
+    const next = structuredClone(p);
+    for (const w of next.workouts || []) for (const sl of w.slots || []) {
+      if (sl.exerciseId === fromId || (sl.substitutes || []).includes(fromId)) {
+        touched = true;
+        sl.exerciseId = swap(sl.exerciseId);
+        sl.substitutes = [...new Set((sl.substitutes || []).map(swap))].filter(x => x !== sl.exerciseId);
+      }
+    }
+    if (touched) await save('programs', next);
+  }
+  for (const ses of [...cache.sessions]) {
+    if (!(ses.entries || []).some(e => e.exerciseId === fromId || e.plannedExerciseId === fromId)) continue;
+    const next = structuredClone(ses);
+    for (const e of next.entries) {
+      e.exerciseId = swap(e.exerciseId);
+      if (e.plannedExerciseId) { e.plannedExerciseId = swap(e.plannedExerciseId); e.swapped = e.exerciseId !== e.plannedExerciseId; }
+    }
+    await save('sessions', next);
+  }
+  const aliases = [...new Set([...(into.aliases || []), from.name, ...(from.aliases || [])])].filter(a => norm(a) !== norm(into.name));
+  await save('exercises', {
+    ...into, aliases, machine: into.machine || from.machine,
+    bodyParts: [...new Set([...(into.bodyParts || []), ...(from.bodyParts || [])])],
+    equipment: [...new Set([...(into.equipment || []), ...(from.equipment || [])])],
+  });
+  await drop('exercises', fromId);
+}
+
+export async function rejectDuplicate(key) {
+  await saveSettings({ notDuplicates: [...new Set([...(cache.settings.notDuplicates || []), key])] });
+}
