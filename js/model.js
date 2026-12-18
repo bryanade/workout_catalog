@@ -1,0 +1,189 @@
+// Pure logic, no DOM or storage, so it can be tested in Node.
+
+export const KINDS = {
+  weight: 'Weights',
+  bodyweight: 'Bodyweight',
+  cardio: 'Cardio',
+  timed: 'Timed hold',
+};
+
+export const BODY_PARTS = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Forearms', 'Core', 'Glutes', 'Quads', 'Hamstrings', 'Calves', 'Full body', 'Cardio'];
+export const EQUIPMENT = ['Barbell', 'Dumbbell', 'Kettlebell', 'Cable', 'Machine', 'Bodyweight', 'Band', 'Smith machine', 'TRX', 'Cardio machine', 'Other'];
+
+export function norm(s) {
+  return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+// Guess an exercise's kind and whether its weights are gym-specific (machine / cable stacks).
+export function guessKind(name) {
+  const n = norm(name);
+  if (/\b(run|jog|treadmill|bike|cycle|cycling|row(er|ing)? machine|erg|elliptical|stair|walk|swim|sprint|airdyne|assault|ski erg)\b/.test(n)) return 'cardio';
+  if (/\b(plank|hold|wall sit|hang|dead hang|hollow)\b/.test(n)) return 'timed';
+  if (/\b(pull ?ups?|chin ?ups?|dips?|push ?ups?|press ?ups?|inverted row|muscle ?ups?|pistol|burpees?|sit ?ups?|crunch(es)?|leg raises?|lunges? bw|air squats?)\b/.test(n)) return 'bodyweight';
+  return 'weight';
+}
+
+export function guessMachine(name) {
+  return /\b(machine|cable|lat pull|pulldown|pec deck|leg press|leg extension|leg curl|hack squat|smith|seated row|pec fly machine|stack)\b/.test(norm(name));
+}
+
+// "A1" -> "A", "B2" -> "B", "" -> unique per slot
+export function groupKey(slot, i) {
+  const g = String(slot.group || '').trim().toUpperCase();
+  const m = g.match(/^([A-Z]+)/);
+  return m ? m[1] : `_${i}`;
+}
+
+// Turn a flat slot list into blocks: single exercises, supersets (2) or circuits (3+).
+export function blocksOf(slots) {
+  const blocks = [];
+  const byKey = new Map();
+  (slots || []).forEach((s, i) => {
+    const k = groupKey(s, i);
+    let b = byKey.get(k);
+    if (!b) { b = { key: k, slots: [] }; byKey.set(k, b); blocks.push(b); }
+    b.slots.push(s);
+  });
+  for (const b of blocks) b.type = b.slots.length === 1 ? 'single' : b.slots.length === 2 ? 'superset' : 'circuit';
+  return blocks;
+}
+
+// Short human prescription, e.g. "4 × 8-12 · 135 lb · rest 90s · tempo 3-1-1-0 · RPE 8"
+export function prescription(slot) {
+  const parts = [];
+  const sets = slot.sets ? String(slot.sets).trim() : '';
+  const reps = slot.reps ? String(slot.reps).trim() : '';
+  if (sets && reps) parts.push(`${sets} × ${reps}`);
+  else if (sets) parts.push(`${sets} sets`);
+  else if (reps) parts.push(reps);
+  if (slot.load) parts.push(String(slot.load));
+  if (slot.dropSet) parts.push('drop set');
+  if (slot.rest) parts.push(`rest ${slot.rest}`);
+  if (slot.tempo) parts.push(`tempo ${slot.tempo}`);
+  if (slot.rpe) parts.push(`RPE ${slot.rpe}`);
+  return parts.join(' · ');
+}
+
+export function plannedSetCount(slot) {
+  const n = parseInt(String(slot.sets || '').match(/\d+/)?.[0] || '', 10);
+  return Number.isFinite(n) && n > 0 ? Math.min(n, 12) : 3;
+}
+
+// The number at the start of a load like "135 lb" or "25s", used to prefill.
+export function loadNumber(load) {
+  const m = String(load || '').match(/-?\d+(\.\d+)?/);
+  return m ? Number(m[0]) : null;
+}
+
+export function blankSet(kind) {
+  if (kind === 'cardio') return { duration: '', distance: '', pace: '', incline: '', done: false };
+  if (kind === 'timed') return { duration: '', weight: '', done: false };
+  if (kind === 'bodyweight') return { mode: 'bw', amount: '', reps: '', done: false };
+  return { weight: '', reps: '', drops: [], done: false };
+}
+
+// Is a logged set actually filled in?
+export function setHasData(set, kind) {
+  if (!set || set.skipped) return false;
+  if (kind === 'cardio') return !!(set.duration || set.distance);
+  if (kind === 'timed') return !!set.duration;
+  return set.reps !== '' && set.reps !== undefined && set.reps !== null;
+}
+
+export function entryHasData(entry, kind) {
+  return !entry.skipped && (entry.sets || []).some(s => setHasData(s, kind));
+}
+
+export function fmtNum(n) {
+  if (n === '' || n === null || n === undefined) return '';
+  const x = Number(n);
+  return Number.isFinite(x) ? String(Math.round(x * 100) / 100) : String(n);
+}
+
+export function formatSet(set, kind) {
+  if (!set) return '';
+  if (set.skipped) return 'skipped';
+  if (kind === 'cardio') {
+    return [set.duration && `${set.duration}`, set.distance && `${set.distance}`, set.pace && `pace ${set.pace}`, set.incline && `incline ${set.incline}`].filter(Boolean).join(' · ');
+  }
+  if (kind === 'timed') return [set.duration, set.weight ? `+${fmtNum(set.weight)} lb` : ''].filter(Boolean).join(' ');
+  if (kind === 'bodyweight') {
+    const amt = fmtNum(set.amount);
+    const prefix = set.mode === 'assist' && amt ? `-${amt} lb assist × ` : set.mode === 'added' && amt ? `+${amt} lb × ` : 'BW × ';
+    return `${prefix}${set.reps}`;
+  }
+  let s = `${fmtNum(set.weight) || '0'} × ${set.reps}`;
+  for (const d of set.drops || []) if (d.reps !== '' && d.reps !== undefined) s += ` → ${fmtNum(d.weight) || '0'} × ${d.reps}`;
+  return s;
+}
+
+export function formatEntry(entry, kind) {
+  if (entry.skipped) return `skipped${entry.skipReason ? ` (${entry.skipReason})` : ''}`;
+  return (entry.sets || []).filter(s => setHasData(s, kind) || s.skipped).map(s => formatSet(s, kind)).join(', ');
+}
+
+function lastMatching(sessions, { exerciseId, gymId, machine, kind, excludeSessionId }, sessionOk, entryOk) {
+  const sorted = [...sessions]
+    .filter(s => !s.deleted && s.status !== 'active' && s.id !== excludeSessionId && sessionOk(s))
+    .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
+  let fallback = null;
+  for (const s of sorted) {
+    const e = (s.entries || []).find(x => x.exerciseId === exerciseId && entryOk(x));
+    if (!e || !entryHasData(e, kind)) continue;
+    if (!machine || !gymId || s.gymId === gymId) return { session: s, entry: e };
+    if (!fallback) fallback = { session: s, entry: e, otherGym: true };
+  }
+  return fallback;
+}
+
+/**
+ * Most recent logged entry for one slot of one program workout: the same program,
+ * workout and slot, done with the same actual exercise. For gym-specific (machine)
+ * exercises it prefers a session at the same gym and flags a fallback from another gym.
+ */
+export function lastForSlot(sessions, q) {
+  return lastMatching(sessions, q,
+    s => s.programId === q.programId && s.workoutId === q.workoutId,
+    e => e.slotId === q.slotId);
+}
+
+// Most recent logged entry for an exercise anywhere (used for one-off workouts and extras).
+export function lastForExercise(sessions, q) {
+  return lastMatching(sessions, q, () => true, () => true);
+}
+
+// A finished session is partial if any exercise or planned set was skipped or left empty.
+export function sessionStatus(session, kindOf) {
+  const entries = session.entries || [];
+  if (!entries.length) return 'done';
+  let any = false, gap = false;
+  for (const e of entries) {
+    const kind = kindOf(e.exerciseId);
+    if (entryHasData(e, kind)) any = true;
+    if (e.skipped || (e.sets || []).some(s => s.skipped || !setHasData(s, kind))) gap = true;
+  }
+  if (!any) return 'skipped';
+  return gap ? 'partial' : 'done';
+}
+
+// Local YYYY-MM-DD (never toISOString, which is UTC).
+export function today(d = new Date()) {
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+export function fmtDate(ymd, opts = { month: 'short', day: 'numeric', year: 'numeric' }) {
+  if (!ymd) return '';
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, opts);
+}
+
+// Search text for a program, used by catalog search.
+export function programSearchText(p, exName) {
+  const bits = [p.name, p.source, p.notes, ...(p.tags || [])];
+  for (const w of p.workouts || []) {
+    bits.push(w.name, w.notes);
+    for (const s of w.slots || []) bits.push(exName(s.exerciseId), s.notes);
+  }
+  return norm(bits.filter(Boolean).join(' '));
+}
